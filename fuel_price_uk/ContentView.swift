@@ -11,6 +11,9 @@ import Combine
 import Foundation
 import CryptoKit
 import CommonCrypto
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
 
 private enum FuelDataError: LocalizedError {
     case invalidResponse
@@ -64,6 +67,26 @@ private struct NearbyStation: Identifiable {
     let price: Double
 
     var id: String { station.id }
+}
+
+private enum WidgetSharedStore {
+    static let appGroupID = "group.Z.fuel-price-uk"
+    static let payloadKey = "widget.nearbyStationsPayload.v1"
+}
+
+private struct AppWidgetStationSnapshot: Codable {
+    let name: String
+    let brand: String
+    let address: String
+    let price: Double
+    let distanceMiles: Double
+}
+
+private struct AppWidgetNearbyStationsPayload: Codable {
+    let generatedAt: Date
+    let fuelLabel: String
+    let radiusMiles: Double
+    let stations: [AppWidgetStationSnapshot]
 }
 
 private struct FuelFinderService {
@@ -1175,6 +1198,7 @@ private final class FuelPricesViewModel: ObservableObject {
             errorMessage = error.localizedDescription
             stations = []
             nearbyStations = []
+            persistWidgetPayload()
         }
 
         isLoading = false
@@ -1202,11 +1226,13 @@ private final class FuelPricesViewModel: ObservableObject {
     private func refreshNearbyStations() {
         guard let currentLocation else {
             nearbyStations = []
+            persistWidgetPayload()
             return
         }
 
         guard !selectedFuelKey.isEmpty else {
             nearbyStations = []
+            persistWidgetPayload()
             return
         }
 
@@ -1238,6 +1264,38 @@ private final class FuelPricesViewModel: ObservableObject {
         }
 
         nearbyStations = Array(ranked.prefix(5))
+        persistWidgetPayload()
+    }
+
+    private func persistWidgetPayload() {
+        guard let defaults = UserDefaults(suiteName: WidgetSharedStore.appGroupID) else {
+            return
+        }
+
+        let payload = AppWidgetNearbyStationsPayload(
+            generatedAt: Date(),
+            fuelLabel: fuelLabel(for: selectedFuelKey.isEmpty ? "Fuel" : selectedFuelKey),
+            radiusMiles: radiusMiles,
+            stations: nearbyStations.map { item in
+                AppWidgetStationSnapshot(
+                    name: item.station.name,
+                    brand: item.station.brand,
+                    address: item.station.fullAddress,
+                    price: item.price,
+                    distanceMiles: item.distanceMiles
+                )
+            }
+        )
+
+        guard let encoded = try? JSONEncoder().encode(payload) else {
+            return
+        }
+
+        defaults.set(encoded, forKey: WidgetSharedStore.payloadKey)
+
+        #if canImport(WidgetKit)
+        WidgetCenter.shared.reloadTimelines(ofKind: "FuelPriceListWidget")
+        #endif
     }
 }
 
